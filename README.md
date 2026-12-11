@@ -1,56 +1,61 @@
 # Monitor SEFAZ
 
-Monitor leve para a barra de tarefas do Windows 10/11 que acompanha em tempo real a disponibilidade dos serviços de **NF-e da SEFAZ** (todos os **27 estados brasileiros**) diretamente pelo [Portal da Nota Fiscal Eletrônica](https://www.nfe.fazenda.gov.br/portal/disponibilidade.aspx?versao=0.00&tipoConteudo=P2c98tUpxrI=).
+Monitor para a bandeja do Windows 10/11 com a disponibilidade dos webservices
+da SEFAZ para NF-e, nos 27 estados.
 
-## Recursos
+O ícone na bandeja mostra o **estado principal**, com a cor do status.
+Clique nele para abrir o painel, que segue o tema claro ou escuro do Windows.
 
-- **Suporte a todos os 27 estados (AC ao TO):** clique no ícone para escolher qual UF deseja monitorar. A escolha fica salva para as próximas inicializações.
-- **Mapeamento automático de autorizadores e contingências:** identifica automaticamente estados com autorizador próprio (`SP`, `MG`, `PR`, `RS`, `BA`, `GO`, `AM`, `MS`, `MT`, `PE`), estados atendidos por **SVRS** ou **SVAN**, além da respectiva contingência (**SVC-AN** ou **SVC-RS**).
-- **Ícone dinâmico com a sigla da UF** ao lado do relógio:
-  - 🟢 **Verde:** Todos os serviços online
-  - 🟡 **Amarelo:** Instabilidade em algum serviço
-  - 🔴 **Vermelho:** Serviços indisponíveis (parcial ou totalmente)
-  - ⚪ **Cinza:** Falha de conexão ao consultar o portal
-- **Resumo detalhado ao passar o mouse**, incluindo status da contingência e horário da última verificação da SEFAZ.
-- **Notificações do Windows** automáticas sempre que o status mudar (ex.: quando voltar ao normal).
-- **Execução silenciosa** em segundo plano (`.pyw`), sem janelas de terminal abertas.
+## Uso
 
----
+| Ação | Como |
+| --- | --- |
+| Abrir ou fechar o painel | Clique esquerdo no ícone |
+| Fechar o painel | ✕, Esc ou clique fora |
+| Monitorar um estado | Toque no chip (fica colorido, com ✓) |
+| Parar de monitorar | Toque de novo no chip marcado |
+| Definir o estado principal | ☆ na lista de monitorados (vira ★) |
+| Atualizar agora | ↻ no painel |
+| Configurar o intervalo | ⚙ no painel |
+| Abrir o portal oficial | Clique direito > Abrir portal da NF-e |
+| Encerrar | Clique direito > Sair |
 
-## Instalação Rápida (1 comando no PowerShell)
+As alterações são salvas na hora. Sempre fica pelo menos um estado monitorado.
 
-Para baixar do GitHub, instalar as dependências, configurar a inicialização automática com o Windows e iniciar agora mesmo, abra o **PowerShell** e rode:
+## Cores
 
-```powershell
-irm https://raw.githubusercontent.com/Dario-Dev-Labs/monitor-sefaz/main/install.ps1 | iex
-```
+- 🟢 Online
+- 🟡 Instável
+- 🔴 Fora do ar ou parcialmente fora
+- ⚪ Sem dados ou sem conexão
 
-> **Requisito:** Windows 10 ou 11 (caso não tenha o Python instalado, o instalador tenta instalar automaticamente via `winget`).
+## Instalação
 
----
-
-## Como usar
-
-1. **Trocar de estado:** dê um clique com o botão esquerdo no ícone perto do relógio (ou clique com o botão direito > **Trocar Estado (UF)...**) e escolha a UF desejada.
-2. **Fixar visível na barra (Windows 11):** caso o ícone fique escondido na setinha **`^`**, clique nela, **arraste o ícone** para o espaço entre o `^` e o ícone de rede (ou ative em *Configurações > Personalização > Barra de tarefas > Outros ícones da bandeja do sistema*).
-
----
-
-## Instalação Manual (opcional)
+Pelo código deste projeto, rode a partir da pasta:
 
 ```powershell
-git clone https://github.com/Dario-Dev-Labs/monitor-sefaz.git
-cd monitor-sefaz
-pip install -r requirements.txt
-pythonw monitor_sefaz.pyw
+python -m pip install -r requirements.txt
+python monitor_sefaz.pyw
 ```
 
-Para iniciar junto com o Windows manualmente, aperte `Win + R`, digite `shell:startup` e crie um atalho apontando para o `pythonw.exe` passando o caminho do `monitor_sefaz.pyw` como argumento.
+Os arquivos são `monitor_sefaz.pyw`, `sefaz.py`, `painel.py`, `config.json` e
+`requirements.txt`. Eles precisam estar na mesma pasta.
 
----
+## Estrutura
 
-## Desinstalação
+| Arquivo | Função |
+| --- | --- |
+| `sefaz.py` | Consulta o portal e interpreta o HTML. Se a SEFAZ mudar a página, mexa só aqui. |
+| `painel.py` | Janela, regiões, cores, tema do Windows e tela de configurações. |
+| `monitor_sefaz.pyw` | Ícone da bandeja, notificações, fila de eventos e consulta periódica. |
+| `config.json` | Estado principal, estados monitorados e intervalo. |
 
-1. Clique com o botão direito no ícone perto do relógio e clique em **Sair**.
-2. Aperte `Win + R`, digite `shell:startup` e apague o atalho **Monitor SEFAZ**.
-3. Apague a pasta `%LOCALAPPDATA%\Monitor-SEFAZ`.
+Para ajustar o visual, altere `PALETA_CLARO`, `PALETA_ESCURO`, `CORES_STATUS`
+e `LARGURA` em `painel.py`. Para mudar as regiões, altere `REGIOES` no mesmo arquivo.
+
+## Solução de problemas
+
+- **Nada aparece:** veja `monitor.log` na pasta do programa.
+- **Erro sobre `tkinter`:** reinstale o Python marcando **tcl/tk and IDLE**.
+- **Ícone escondido:** clique na seta `^` da bandeja e arraste o ícone para fora.
+- **Painel não fecha ao clicar fora:** Esc e ✕ sempre funcionam.

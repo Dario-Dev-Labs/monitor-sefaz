@@ -2,12 +2,11 @@ $ErrorActionPreference = "Stop"
 
 $RepoRaw = "https://raw.githubusercontent.com/Dario-Dev-Labs/monitor-sefaz/main"
 $InstallDir = Join-Path $env:LOCALAPPDATA "Monitor-SEFAZ"
-$ScriptPath = Join-Path $InstallDir "monitor_sefaz.pyw"
-$ReqPath = Join-Path $InstallDir "requirements.txt"
+$Arquivos = @("monitor_sefaz.pyw", "sefaz.py", "painel.py", "requirements.txt")
 
 Write-Host "=== Instalador Monitor SEFAZ ===" -ForegroundColor Cyan
 
-# 1. Localizar Python valido
+# 1. Localizar Python válido
 $pythonExe = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
 if (-not $pythonExe) { $pythonExe = (Get-Command python3.exe -ErrorAction SilentlyContinue).Source }
 
@@ -18,10 +17,11 @@ if ($pythonExe) {
 }
 
 if (-not $pythonOk) {
-    Write-Host "Python nao encontrado. Tentando instalar via winget..." -ForegroundColor Yellow
+    Write-Host "Python não encontrado. Tentando instalar via winget..." -ForegroundColor Yellow
     if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
         winget install -e --id Python.Python.3.13 --accept-package-agreements --accept-source-agreements
-        $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
+        $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+                    [System.Environment]::GetEnvironmentVariable("Path", "User")
         $pythonExe = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
         if (-not $pythonExe) { $pythonExe = (Get-Command python3.exe -ErrorAction SilentlyContinue).Source }
         if ($pythonExe) {
@@ -32,24 +32,35 @@ if (-not $pythonOk) {
 }
 
 if (-not $pythonOk) {
-    Write-Host "Nao foi possivel localizar o Python. Instale em https://www.python.org/downloads/ e rode novamente." -ForegroundColor Red
+    Write-Host "Não foi possível localizar o Python. Instale em https://www.python.org/downloads/ e rode novamente." -ForegroundColor Red
     return
 }
-
 Write-Host "Python detectado: $pythonExe" -ForegroundColor Green
 
-# 2. Criar pasta e baixar arquivos do GitHub
+# 2. Encerrar versão anterior em execução, se houver
+Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" |
+    Where-Object { $_.CommandLine -like "*monitor_sefaz.pyw*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+# 3. Baixar arquivos
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-Write-Host "Baixando arquivos do GitHub..." -ForegroundColor Cyan
-Invoke-WebRequest -Uri "$RepoRaw/monitor_sefaz.pyw" -OutFile $ScriptPath -UseBasicParsing
-Invoke-WebRequest -Uri "$RepoRaw/requirements.txt" -OutFile $ReqPath -UseBasicParsing
+foreach ($arq in $Arquivos) {
+    Write-Host "Baixando $arq..." -ForegroundColor Cyan
+    Invoke-WebRequest -Uri "$RepoRaw/$arq" -OutFile (Join-Path $InstallDir $arq) -UseBasicParsing
+}
 
-# 3. Instalar dependencias
-Write-Host "Instalando dependencias Python..." -ForegroundColor Cyan
+# config.json só é baixado na primeira instalação, para não sobrescrever preferências
+$ConfigPath = Join-Path $InstallDir "config.json"
+if (-not (Test-Path $ConfigPath)) {
+    Invoke-WebRequest -Uri "$RepoRaw/config.json" -OutFile $ConfigPath -UseBasicParsing
+}
+
+# 4. Instalar dependências
+Write-Host "Instalando dependências Python..." -ForegroundColor Cyan
 & $pythonExe -m pip install --upgrade pip --quiet
-& $pythonExe -m pip install -r $ReqPath
+& $pythonExe -m pip install -r (Join-Path $InstallDir "requirements.txt")
 
-# 4. Localizar pythonw correspondente
+# 5. Localizar pythonw correspondente
 $pythonDir = Split-Path $pythonExe
 $pythonName = Split-Path $pythonExe -Leaf
 $pythonwCandidate = Join-Path $pythonDir ($pythonName -replace "^python", "pythonw")
@@ -60,7 +71,9 @@ if (Test-Path $pythonwCandidate) {
 }
 if (-not $pythonwExe) { $pythonwExe = $pythonExe }
 
-# 5. Criar atalho na Inicializacao do Windows (limpa atalhos antigos se existirem)
+$ScriptPath = Join-Path $InstallDir "monitor_sefaz.pyw"
+
+# 6. Atalho na inicialização do Windows
 $StartupDir = [Environment]::GetFolderPath("Startup")
 Remove-Item (Join-Path $StartupDir "SEFAZ SP Monitor.lnk") -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $StartupDir "Monitor SEFAZ SP.lnk") -ErrorAction SilentlyContinue
@@ -73,9 +86,8 @@ $Shortcut.Arguments = "`"$ScriptPath`""
 $Shortcut.WorkingDirectory = $InstallDir
 $Shortcut.Description = "Monitor de disponibilidade SEFAZ"
 $Shortcut.Save()
+Write-Host "Atalho de inicialização criado em: $ShortcutPath" -ForegroundColor Green
 
-Write-Host "Atalho de inicializacao criado em: $ShortcutPath" -ForegroundColor Green
-
-# 6. Iniciar em segundo plano agora
+# 7. Iniciar agora, em segundo plano
 Start-Process -FilePath $pythonwExe -ArgumentList "`"$ScriptPath`""
-Write-Host "Monitor SEFAZ iniciado! Clique no icone perto do relogio para escolher seu estado." -ForegroundColor Green
+Write-Host "Monitor SEFAZ iniciado. Clique no ícone perto do relógio para abrir o painel." -ForegroundColor Green
