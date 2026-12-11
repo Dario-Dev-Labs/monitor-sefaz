@@ -1,11 +1,11 @@
 $ErrorActionPreference = "Stop"
 
-$RepoRaw = "https://raw.githubusercontent.com/Dario-Dev-Labs/monitor-sefaz-sp/main"
-$InstallDir = Join-Path $env:LOCALAPPDATA "Monitor-SEFAZ-SP"
-$ScriptPath = Join-Path $InstallDir "monitor_sefaz_sp.pyw"
+$RepoRaw = "https://raw.githubusercontent.com/Dario-Dev-Labs/monitor-sefaz/main"
+$InstallDir = Join-Path $env:LOCALAPPDATA "Monitor-SEFAZ"
+$ScriptPath = Join-Path $InstallDir "monitor_sefaz.pyw"
 $ReqPath = Join-Path $InstallDir "requirements.txt"
 
-Write-Host "=== Instalador Monitor SEFAZ SP ===" -ForegroundColor Cyan
+Write-Host "=== Instalador Monitor SEFAZ ===" -ForegroundColor Cyan
 
 # 1. Localizar Python valido
 $pythonExe = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
@@ -41,7 +41,7 @@ Write-Host "Python detectado: $pythonExe" -ForegroundColor Green
 # 2. Criar pasta e baixar arquivos do GitHub
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 Write-Host "Baixando arquivos do GitHub..." -ForegroundColor Cyan
-Invoke-WebRequest -Uri "$RepoRaw/monitor_sefaz_sp.pyw" -OutFile $ScriptPath -UseBasicParsing
+Invoke-WebRequest -Uri "$RepoRaw/monitor_sefaz.pyw" -OutFile $ScriptPath -UseBasicParsing
 Invoke-WebRequest -Uri "$RepoRaw/requirements.txt" -OutFile $ReqPath -UseBasicParsing
 
 # 3. Instalar dependencias
@@ -60,19 +60,22 @@ if (Test-Path $pythonwCandidate) {
 }
 if (-not $pythonwExe) { $pythonwExe = $pythonExe }
 
-# 5. Criar atalho na Inicializacao do Windows
+# 5. Criar atalho na Inicializacao do Windows (limpa atalhos antigos se existirem)
 $StartupDir = [Environment]::GetFolderPath("Startup")
-$ShortcutPath = Join-Path $StartupDir "Monitor SEFAZ SP.lnk"
+Remove-Item (Join-Path $StartupDir "SEFAZ SP Monitor.lnk") -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $StartupDir "Monitor SEFAZ SP.lnk") -ErrorAction SilentlyContinue
+
+$ShortcutPath = Join-Path $StartupDir "Monitor SEFAZ.lnk"
 $WshShell = New-Object -ComObject WScript.Shell
 $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
 $Shortcut.TargetPath = $pythonwExe
 $Shortcut.Arguments = "`"$ScriptPath`""
 $Shortcut.WorkingDirectory = $InstallDir
-$Shortcut.Description = "Monitor de disponibilidade SEFAZ SP"
+$Shortcut.Description = "Monitor de disponibilidade SEFAZ"
 $Shortcut.Save()
 
 Write-Host "Atalho de inicializacao criado em: $ShortcutPath" -ForegroundColor Green
 
 # 6. Iniciar em segundo plano agora
 Start-Process -FilePath $pythonwExe -ArgumentList "`"$ScriptPath`""
-Write-Host "Monitor SEFAZ SP iniciado! Verifique o icone SP perto do relogio." -ForegroundColor Green
+Write-Host "Monitor SEFAZ iniciado! Clique no icone perto do relogio para escolher seu estado." -ForegroundColor Green
