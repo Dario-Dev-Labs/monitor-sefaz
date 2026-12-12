@@ -5,17 +5,24 @@ Windows. Não faz consultas: só mostra os dados que recebe e grava as
 alterações feitas pelo usuário.
 """
 import ctypes
+import os
+import subprocess
+import sys
 import time
 import tkinter as tk
-import winreg
+try:
+    import winreg
+except ImportError:  # Ubuntu e outros sistemas sem Registro do Windows
+    winreg = None
 
 import sefaz
 
 LARGURA = 372
 COLUNAS = 7
 INTERVALOS = [1, 2, 5, 10, 15, 30]
-FONTE = "Segoe UI"
-FONTE_SIMBOLO = "Segoe UI Symbol"
+WINDOWS = sys.platform == "win32"
+FONTE = "Segoe UI" if WINDOWS else "Ubuntu"
+FONTE_SIMBOLO = "Segoe UI Symbol" if WINDOWS else "Ubuntu"
 ATRASO_FOCO_MS = 150
 PAUSA_REABRIR_S = 0.5    # evita reabrir o painel no mesmo clique que o fechou
 ATRASO_DICA_MS = 350     # tempo com o mouse parado até o balão aparecer
@@ -60,6 +67,8 @@ CAMINHO_DWM = r"Software\Microsoft\Windows\DWM"
 # ---------- tema do Windows ----------
 
 def _ler_registro(caminho, nome, padrao=None):
+    if winreg is None:
+        return padrao
     try:
         chave = winreg.OpenKey(winreg.HKEY_CURRENT_USER, caminho)
         try:
@@ -72,11 +81,24 @@ def _ler_registro(caminho, nome, padrao=None):
 
 
 def tema_escuro():
+    if not WINDOWS:
+        try:
+            esquema = subprocess.check_output(
+                ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                text=True, stderr=subprocess.DEVNULL, timeout=2,
+            ).strip().strip("'")
+            if esquema in ("prefer-dark", "prefer-light"):
+                return esquema == "prefer-dark"
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return os.environ.get("GTK_THEME", "").lower().endswith(":dark")
     # AppsUseLightTheme = 0 significa modo escuro de aplicativos.
     return _ler_registro(CAMINHO_TEMA, "AppsUseLightTheme", 1) == 0
 
 
 def cor_destaque():
+    if not WINDOWS:
+        return "#3584E4"  # azul Adwaita do GNOME
     # O Windows guarda a cor como DWORD no formato ABGR.
     valor = _ler_registro(CAMINHO_DWM, "AccentColor")
     if valor is None:
