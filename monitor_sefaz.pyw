@@ -9,6 +9,7 @@ import ctypes
 import json
 import logging
 import os
+import sys
 import queue
 import threading
 import tkinter as tk
@@ -134,9 +135,10 @@ class MonitorApp:
 
     def _montar_menu(self):
         return pystray.Menu(
-            # default=True faz o clique esquerdo abrir o painel.
+            # No AppIndicator do GNOME o painel é acessado pelo menu do ícone.
             pystray.MenuItem("Abrir painel", lambda i, it: self.fila.put(("painel",)),
-                             default=True, visible=False),
+                             default=sys.platform == "win32",
+                             visible=sys.platform != "win32"),
             pystray.MenuItem("Atualizar agora", lambda i, it: self.fila.put(("atualizar",))),
             pystray.MenuItem("Abrir portal da NF-e", lambda i, it: self.fila.put(("portal",))),
             pystray.Menu.SEPARATOR,
