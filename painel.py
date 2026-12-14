@@ -9,6 +9,7 @@ import time
 import tkinter as tk
 import winreg
 
+import inicializacao
 import sefaz
 
 LARGURA = 372
@@ -539,6 +540,13 @@ class Painel:
 
     # ----- tela de configurações -----
 
+    def _definir_inicializacao(self, ativar):
+        if ativar:
+            inicializacao.ativar()
+        else:
+            inicializacao.desativar()
+        self._renderizar()
+
     def _montar_config(self):
         p = self.p
         self._cabecalho(
@@ -558,6 +566,23 @@ class Painel:
             tk.Button(
                 linha, text=str(minutos),
                 command=lambda m=minutos: self._salvar_alteracoes({"intervalo_minutos": m}),
+                font=(FONTE, 9, "bold"), bg=bg, fg=fg,
+                activebackground=bg, activeforeground=fg,
+                relief="flat", bd=0, highlightthickness=0, pady=6, cursor="hand2",
+            ).pack(side="left", expand=True, fill="x", padx=2)
+
+        self._secao("INICIAR COM O WINDOWS")
+        caixa2 = self._caixa()
+        linha2 = tk.Frame(caixa2, bg=p["cartao"])
+        linha2.pack(fill="x", padx=12, pady=12)
+        ligado = inicializacao.esta_ativada()
+        for texto, valor in (("Ligado", True), ("Desligado", False)):
+            ativo = valor == ligado
+            bg = p["destaque"] if ativo else p["chip"]
+            fg = p["texto_destaque"] if ativo else p["texto"]
+            tk.Button(
+                linha2, text=texto,
+                command=lambda v=valor: self._definir_inicializacao(v),
                 font=(FONTE, 9, "bold"), bg=bg, fg=fg,
                 activebackground=bg, activeforeground=fg,
                 relief="flat", bd=0, highlightthickness=0, pady=6, cursor="hand2",

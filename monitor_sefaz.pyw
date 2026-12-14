@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import queue
+import sys
 import threading
 import tkinter as tk
 import webbrowser
@@ -272,8 +273,25 @@ def ajustar_dpi():
         pass
 
 
+def instancia_unica():
+    """False se outra cópia do monitor já estiver rodando.
+
+    Evita duplicar o ícone quando o programa inicia com o Windows e,
+    em seguida, o usuário abre o atalho de novo.
+    """
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CreateMutexW(None, False, "MonitorSEFAZ_instancia_unica")
+        return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+    except Exception:
+        return True
+
+
 if __name__ == "__main__":
     ajustar_dpi()
+    if not instancia_unica():
+        sys.exit(0)
     try:
         MonitorApp().executar()
     except Exception:
