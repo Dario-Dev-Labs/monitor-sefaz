@@ -21,7 +21,7 @@ if ($versaoPS.Major -lt 5) {
 }
 Write-Host "PowerShell $versaoPS detectado." -ForegroundColor Green
 
-function Obter-Python {
+function Get-Python {
     foreach ($nome in @("python.exe", "python3.exe")) {
         $cmd = Get-Command $nome -ErrorAction SilentlyContinue
         if ($cmd) {
@@ -32,7 +32,7 @@ function Obter-Python {
     return $null
 }
 
-function Obter-Ultima-Versao-Python-Winget {
+function Get-UltimaVersaoPythonWinget {
     # Procura os pacotes Python.Python.3.X disponíveis no winget e pega o maior.
     $busca = (winget search "Python.Python.3" --source winget --accept-source-agreements 2>$null) -join "`n"
     $versoes = [regex]::Matches($busca, 'Python\.Python\.(3\.\d+)') |
@@ -43,10 +43,10 @@ function Obter-Ultima-Versao-Python-Winget {
 
 # 2. Python: instalar ou atualizar para a versão mais recente disponível
 $temWinget = [bool](Get-Command winget.exe -ErrorAction SilentlyContinue)
-$pythonExe = Obter-Python
+$pythonExe = Get-Python
 
 if ($temWinget) {
-    $ultima = Obter-Ultima-Versao-Python-Winget
+    $ultima = Get-UltimaVersaoPythonWinget
     if ($ultima) {
         $id = "Python.Python.$ultima"
         $listado = (winget list -e --id $id --accept-source-agreements 2>$null) -join "`n"
@@ -65,7 +65,7 @@ if ($temWinget) {
 # Atualiza o PATH desta janela para enxergar o Python recém-instalado
 $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
             [Environment]::GetEnvironmentVariable("Path", "User")
-$pythonExe = Obter-Python
+$pythonExe = Get-Python
 if (-not $pythonExe) {
     throw "Não foi possível localizar o Python. Feche e abra o PowerShell e rode o comando novamente."
 }
