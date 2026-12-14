@@ -93,7 +93,7 @@ if (-not (Test-Path $ConfigPath)) {
 # 5. Dependências
 Write-Host "Instalando dependências Python..." -ForegroundColor Cyan
 & $pythonExe -m pip install --upgrade pip --quiet
-& $pythonExe -m pip install -r (Join-Path $InstallDir "requirements.txt") --quiet
+& $pythonExe -m pip install -r (Join-Path $InstallDir "requirements.txt") --quiet --no-cache-dir
 
 # 6. pythonw (sem janela de console)
 $pythonDir = Split-Path $pythonExe
@@ -117,9 +117,13 @@ Remove-Item (Join-Path $StartupDir "Monitor SEFAZ.lnk") -ErrorAction SilentlyCon
 
 New-Item -Path $ChaveRun -Force | Out-Null
 Set-ItemProperty -Path $ChaveRun -Name $NomeRun -Value "`"$pythonwExe`" `"$ScriptPath`""
-Write-Host "Início com o Windows ativado. Pode ser desligado em ⚙ no painel." -ForegroundColor Green
+Write-Host "Abertura com o Windows: ativada." -ForegroundColor Green
 
 # 8. Iniciar agora, em segundo plano
 Start-Process -FilePath $pythonwExe -ArgumentList "`"$ScriptPath`"" -WorkingDirectory $InstallDir
-Write-Host "Monitor SEFAZ instalado em: $InstallDir" -ForegroundColor Green
-Write-Host "Clique no ícone perto do relógio para abrir o painel." -ForegroundColor Green
+
+Write-Host ""
+Write-Host "Instalação concluída." -ForegroundColor Green
+Write-Host "Arquivos em: $InstallDir" -ForegroundColor Green
+Write-Host "O ícone do monitor já deve aparecer na bandeja, perto do relógio." -ForegroundColor Green
+Write-Host "Para desativar a abertura com o Windows, abra o painel, vá em Configurações e escolha Desligado em Iniciar com o Windows." -ForegroundColor Green
