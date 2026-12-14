@@ -1,13 +1,20 @@
 """Painel flutuante do Monitor SEFAZ.
 
 Abre ao clicar no ícone da bandeja e segue o tema e a cor de destaque do
-Windows. Não faz consultas: só mostra os dados que recebe e grava as
-alterações feitas pelo usuário.
+Windows. Não faz consultas à SEFAZ: só mostra os dados que recebe e grava
+as alterações feitas pelo usuário. A única consulta de rede feita aqui é a
+verificação de versão no GitHub, em thread separada.
 """
 import ctypes
+import json
+import os
+import subprocess
+import threading
 import time
 import tkinter as tk
+import urllib.request
 import winreg
+from tkinter import messagebox
 
 import inicializacao
 import sefaz
@@ -21,6 +28,12 @@ ATRASO_FOCO_MS = 150
 PAUSA_REABRIR_S = 0.5    # evita reabrir o painel no mesmo clique que o fechou
 ATRASO_DICA_MS = 350     # tempo com o mouse parado até o balão aparecer
 ATRASO_SAIDA_DICA_MS = 150
+
+REPO_RAW = "https://raw.githubusercontent.com/Dario-Dev-Labs/monitor-sefaz/main"
+URL_VERSAO = f"{REPO_RAW}/versao.json"
+URL_INSTALADOR = f"{REPO_RAW}/install.ps1"
+URL_DESINSTALAR = f"{REPO_RAW}/desinstalar.ps1"
+ARQUIVO_VERSAO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "versao.json")
 
 REGIOES = [
     ("Norte", ["AC", "AM", "AP", "PA", "RO", "RR", "TO"]),
@@ -98,6 +111,27 @@ def paleta():
     return base
 
 
+# ---------- versão ----------
+
+def versao_local():
+    try:
+        with open(ARQUIVO_VERSAO, encoding="utf-8") as f:
+            return json.load(f)["versao"]
+    except (OSError, ValueError, KeyError):
+        return "0.0.0"
+
+
+def _tupla_versao(texto):
+    return tuple(int(parte) for parte in texto.split("."))
+
+
+def tem_versao_nova(remota, local):
+    try:
+        return _tupla_versao(remota) > _tupla_versao(local)
+    except ValueError:
+        return False
+
+
 # ---------- posicionamento ----------
 
 class _Rect(ctypes.Structure):
@@ -127,7 +161,7 @@ def _com_filhos(widget):
 
 class Painel:
     def __init__(self, root, acoes):
-        """acoes = {'atualizar': callable(), 'salvar': callable(dict) -> dict}"""
+        """acoes = {'atualizar', 'salvar', 'sair'}"""
         self.acoes = acoes
         self.cfg = None
         self.resultado = None
@@ -141,6 +175,9 @@ class Painel:
         self._uf_dica = None
         self._job_mostrar = None
         self._job_esconder = None
+
+        self._busca = None            # None | "buscando" | dict com o resultado
+        self._resultado_busca = None  # preenchido pela thread de consulta
 
         self.janela = tk.Toplevel(root)
         self.janela.withdraw()
@@ -538,6 +575,58 @@ class Painel:
         self.tela = "principal"
         self._renderizar()
 
+    # ----- instalação, atualização e desinstalação -----
+
+    def _abrir_powershell(self, url):
+        comando = (f"[Net.ServicePointManager]::SecurityProtocol = "
+                   f"[Net.SecurityProtocolType]::Tls12; irm {url} | iex")
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", comando],
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+
+    def _desinstalar(self):
+        if not messagebox.askyesno(
+            "Desinstalar Monitor SEFAZ",
+            "Isso remove o monitor, a abertura com o Windows e a pasta do programa.\n\nContinuar?",
+            parent=self.janela,
+        ):
+            return
+        self._abrir_powershell(URL_DESINSTALAR)
+        self.acoes["sair"]()
+
+    def _atualizar_agora(self):
+        self._abrir_powershell(URL_INSTALADOR)
+        self.acoes["sair"]()
+
+    def _buscar_atualizacoes(self):
+        if self._busca == "buscando":
+            return
+        self._busca = "buscando"
+        self._renderizar()
+        threading.Thread(target=self._consultar_github, daemon=True).start()
+        self.janela.after(200, self._verificar_busca)
+
+    def _consultar_github(self):
+        # Roda em thread separada: não mexe em widgets, só guarda o resultado.
+        try:
+            with urllib.request.urlopen(f"{URL_VERSAO}?t={int(time.time())}", timeout=10) as r:
+                remota = json.loads(r.read().decode("utf-8"))["versao"]
+            self._resultado_busca = ("ok", remota)
+        except Exception:
+            self._resultado_busca = ("erro", None)
+
+    def _verificar_busca(self):
+        # Roda na thread principal, verificando o resultado a cada 200 ms.
+        if self._resultado_busca is None:
+            self.janela.after(200, self._verificar_busca)
+            return
+        status, remota = self._resultado_busca
+        self._resultado_busca = None
+        self._busca = {"status": status, "remota": remota, "local": versao_local()}
+        if self.visivel and self.tela == "config":
+            self._renderizar()
+
     # ----- tela de configurações -----
 
     def _definir_inicializacao(self, ativar):
@@ -587,6 +676,50 @@ class Painel:
                 activebackground=bg, activeforeground=fg,
                 relief="flat", bd=0, highlightthickness=0, pady=6, cursor="hand2",
             ).pack(side="left", expand=True, fill="x", padx=2)
+
+        self._secao("ATUALIZAÇÕES")
+        caixa_upd = self._caixa()
+        bloco = tk.Frame(caixa_upd, bg=p["cartao"])
+        bloco.pack(fill="x", padx=12, pady=12)
+
+        busca = self._busca
+        if busca == "buscando":
+            texto = "Verificando no GitHub…"
+            botao_texto, botao_cmd, botao_ativo = "Buscar atualizações", None, False
+        elif isinstance(busca, dict) and busca["status"] == "erro":
+            texto = "Não foi possível verificar. Confira a conexão."
+            botao_texto, botao_cmd, botao_ativo = "Buscar atualizações", self._buscar_atualizacoes, True
+        elif isinstance(busca, dict) and tem_versao_nova(busca["remota"], busca["local"]):
+            texto = f"Nova versão disponível: {busca['remota']} (você tem {busca['local']})."
+            botao_texto, botao_cmd, botao_ativo = "Atualizar agora", self._atualizar_agora, True
+        elif isinstance(busca, dict):
+            texto = f"Você está na versão mais recente ({busca['local']})."
+            botao_texto, botao_cmd, botao_ativo = "Buscar atualizações", self._buscar_atualizacoes, True
+        else:
+            texto = f"Versão instalada: {versao_local()}"
+            botao_texto, botao_cmd, botao_ativo = "Buscar atualizações", self._buscar_atualizacoes, True
+
+        self._texto(bloco, texto, (FONTE, 9), p["texto"], wraplength=LARGURA - 60,
+                    justify="left").pack(anchor="w")
+        tk.Button(
+            bloco, text=botao_texto, command=botao_cmd or (lambda: None),
+            font=(FONTE, 9, "bold"),
+            bg=p["destaque"] if botao_ativo else p["chip"],
+            fg=p["texto_destaque"] if botao_ativo else p["secundario"],
+            activebackground=p["destaque"], activeforeground=p["texto_destaque"],
+            relief="flat", bd=0, highlightthickness=0, pady=6, cursor="hand2",
+            state="normal" if botao_cmd else "disabled",
+        ).pack(fill="x", pady=(8, 0))
+
+        self._secao("DESINSTALAR")
+        caixa3 = self._caixa()
+        tk.Button(
+            caixa3, text="Desinstalar o monitor",
+            command=self._desinstalar,
+            font=(FONTE, 9, "bold"), bg="#C42B1C", fg="#FFFFFF",
+            activebackground="#A52314", activeforeground="#FFFFFF",
+            relief="flat", bd=0, highlightthickness=0, pady=8, cursor="hand2",
+        ).pack(fill="x", padx=12, pady=12)
 
         self._texto(self.quadro,
                     "As alterações são salvas na hora.",
