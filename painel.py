@@ -23,6 +23,8 @@ LARGURA = 372
 COLUNAS = 7
 LIMITE_VISIVEL_MONITORADOS = 4
 ALTURA_LINHA_MONITORADO_PADRAO = 30
+LARGURA_SCROLL = 10
+ALTURA_MINIMA_SCROLL = 20
 INTERVALOS = [1, 2, 5, 10, 15, 30]
 FONTE = "Segoe UI"
 FONTE_SIMBOLO = "Segoe UI Symbol"
@@ -65,10 +67,12 @@ ESTADO_SERVICO = {
 PALETA_CLARO = {
     "fundo": "#F3F3F3", "cartao": "#FFFFFF", "chip": "#EBEBEB",
     "texto": "#1A1A1A", "secundario": "#666666", "borda": "#DADADA",
+    "scroll_trilha": "#F0F0F0", "scroll_barra": "#B8B8B8", "scroll_barra_hover": "#8E8E8E",
 }
 PALETA_ESCURO = {
     "fundo": "#202020", "cartao": "#2B2B2B", "chip": "#3A3A3A",
     "texto": "#FFFFFF", "secundario": "#A0A0A0", "borda": "#3C3C3C",
+    "scroll_trilha": "#232323", "scroll_barra": "#585858", "scroll_barra_hover": "#757575",
 }
 
 CAMINHO_TEMA = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
@@ -577,8 +581,15 @@ class Painel:
         corpo_lista.pack_propagate(False)
 
         canvas = tk.Canvas(corpo_lista, bg=p["cartao"], highlightthickness=0, bd=0)
-        scrollbar = tk.Scrollbar(corpo_lista, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar = tk.Canvas(
+            corpo_lista, width=LARGURA_SCROLL, bg=p["scroll_trilha"],
+            highlightthickness=0, bd=0, cursor="hand2",
+        )
+        scrollbar.create_rectangle(
+            2, 0, LARGURA_SCROLL - 2, 0,
+            fill=p["scroll_barra"], outline="", tags="thumb",
+        )
+        canvas.configure(yscrollcommand=self._atualizar_scroll_monitorados)
         canvas.pack(side="left", fill="both", expand=True)
 
         frame_lista = tk.Frame(canvas, bg=p["cartao"])
@@ -595,6 +606,14 @@ class Painel:
         canvas.bind("<MouseWheel>", self._rolar_monitorados)
         frame_lista.bind("<MouseWheel>", self._rolar_monitorados)
 
+        scrollbar.bind("<Configure>", lambda e: self._desenhar_scroll_monitorados())
+        scrollbar.bind("<ButtonPress-1>", self._iniciar_arraste_scroll)
+        scrollbar.bind("<B1-Motion>", self._mover_arraste_scroll)
+        scrollbar.bind("<ButtonRelease-1>", self._finalizar_arraste_scroll)
+        scrollbar.bind("<Enter>", lambda e: self._hover_scroll_monitorados(True))
+        scrollbar.bind("<Leave>", lambda e: self._hover_scroll_monitorados(False))
+        scrollbar.bind("<MouseWheel>", self._rolar_monitorados)
+
         self._widgets_principal["corpo_monitorados"] = corpo_lista
         self._widgets_principal["canvas_monitorados"] = canvas
         self._widgets_principal["scrollbar_monitorados"] = scrollbar
@@ -602,6 +621,8 @@ class Painel:
         self._widgets_principal["linhas_monitorados"] = {}
         self._widgets_principal["ordem_monitorados"] = None
         self._widgets_principal["altura_lista_fixada"] = False
+        self._widgets_principal["scroll_fracao"] = (0.0, 1.0)
+        self._widgets_principal["scroll_arraste"] = None
 
     def _criar_linha_monitorado(self, frame_lista, uf):
         p = self.p
@@ -644,6 +665,89 @@ class Painel:
             return
         self._cancelar_dica()
         canvas.yview_scroll(int(-1 * (evento.delta / 120)), "units")
+
+    def _atualizar_scroll_monitorados(self, primeiro, ultimo):
+        self._widgets_principal["scroll_fracao"] = (float(primeiro), float(ultimo))
+        self._desenhar_scroll_monitorados()
+
+    def _metricas_scroll_monitorados(self):
+        scrollbar = self._widgets_principal.get("scrollbar_monitorados")
+        if not scrollbar:
+            return None
+        altura = scrollbar.winfo_height()
+        if altura <= 4:
+            return None
+        primeiro_f, ultimo_f = self._widgets_principal.get("scroll_fracao", (0.0, 1.0))
+        visivel = max(ultimo_f - primeiro_f, 0.0)
+        margem_y = 2
+        area_util = max(altura - 2 * margem_y, 1)
+        altura_thumb = max(int(round(visivel * area_util)), ALTURA_MINIMA_SCROLL)
+        altura_thumb = min(altura_thumb, area_util)
+        deslocamento_max = max(area_util - altura_thumb, 0)
+        faixa_rolagem = max(1.0 - visivel, 1e-6)
+        proporcao_topo = min(max(primeiro_f / faixa_rolagem, 0.0), 1.0)
+        y1 = margem_y + int(round(proporcao_topo * deslocamento_max))
+        y2 = y1 + altura_thumb
+        return (scrollbar, margem_y, visivel, altura_thumb, deslocamento_max, y1, y2)
+
+    def _desenhar_scroll_monitorados(self):
+        metricas = self._metricas_scroll_monitorados()
+        if not metricas:
+            return
+        scrollbar, _, visivel, _, _, y1, y2 = metricas
+        if visivel >= 0.999:
+            scrollbar.coords("thumb", 2, 0, LARGURA_SCROLL - 2, 0)
+            return
+        scrollbar.coords("thumb", 2, y1, LARGURA_SCROLL - 2, y2)
+
+    def _hover_scroll_monitorados(self, ativo):
+        scrollbar = self._widgets_principal.get("scrollbar_monitorados")
+        if not scrollbar:
+            return
+        if not ativo and self._widgets_principal.get("scroll_arraste") is not None:
+            return
+        cor = self.p["scroll_barra_hover"] if ativo else self.p["scroll_barra"]
+        scrollbar.itemconfigure("thumb", fill=cor)
+
+    def _iniciar_arraste_scroll(self, evento):
+        canvas = self._widgets_principal.get("canvas_monitorados")
+        metricas = self._metricas_scroll_monitorados()
+        if not canvas or not metricas:
+            return
+        self._cancelar_dica()
+        _, margem_y, visivel, altura_thumb, deslocamento_max, y1, y2 = metricas
+        primeiro_f, _ = self._widgets_principal.get("scroll_fracao", (0.0, 1.0))
+        if y1 <= evento.y <= y2:
+            self._widgets_principal["scroll_arraste"] = (evento.y, primeiro_f)
+        else:
+            proporcao = (evento.y - margem_y - altura_thumb / 2) / max(deslocamento_max, 1)
+            proporcao = min(max(proporcao, 0.0), 1.0)
+            nova_fracao = proporcao * max(1.0 - visivel, 0.0)
+            canvas.yview_moveto(nova_fracao)
+            self._widgets_principal["scroll_arraste"] = (evento.y, nova_fracao)
+        self._hover_scroll_monitorados(True)
+
+    def _mover_arraste_scroll(self, evento):
+        canvas = self._widgets_principal.get("canvas_monitorados")
+        arraste = self._widgets_principal.get("scroll_arraste")
+        metricas = self._metricas_scroll_monitorados()
+        if not canvas or not arraste or not metricas:
+            return
+        y_inicial, fracao_inicial = arraste
+        _, _, visivel, _, deslocamento_max, _, _ = metricas
+        delta_y = evento.y - y_inicial
+        limite_fracao = max(1.0 - visivel, 0.0)
+        nova_fracao = fracao_inicial + (delta_y / max(deslocamento_max, 1)) * limite_fracao
+        nova_fracao = min(max(nova_fracao, 0.0), limite_fracao)
+        canvas.yview_moveto(nova_fracao)
+
+    def _finalizar_arraste_scroll(self, evento):
+        self._widgets_principal["scroll_arraste"] = None
+        scrollbar = self._widgets_principal.get("scrollbar_monitorados")
+        if not scrollbar:
+            return
+        dentro = 0 <= evento.x <= scrollbar.winfo_width() and 0 <= evento.y <= scrollbar.winfo_height()
+        self._hover_scroll_monitorados(dentro)
 
     def _atualizar_lista_monitorados(self):
         p = self.p
@@ -700,6 +804,7 @@ class Painel:
         if precisa_scroll:
             if not scrollbar.winfo_ismapped():
                 scrollbar.pack(side="right", fill="y", padx=(0, 4), pady=2, before=canvas)
+            scrollbar.after_idle(self._desenhar_scroll_monitorados)
         else:
             if scrollbar.winfo_ismapped():
                 scrollbar.pack_forget()
