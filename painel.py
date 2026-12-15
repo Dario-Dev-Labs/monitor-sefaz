@@ -327,8 +327,9 @@ class Painel:
 
     def _entrar_dica(self, ref, uf):
         uf_resolvido = uf if uf is not None else self.cfg["estado_principal"]
+        chave_dica = ("uf", uf_resolvido)
         self._cancelar_job("esconder")
-        if self._dica is not None and self._uf_dica == uf_resolvido:
+        if self._dica is not None and self._uf_dica == chave_dica:
             return
         self._cancelar_job("mostrar")
         self._job_mostrar = self.janela.after(
@@ -365,7 +366,6 @@ class Painel:
         except tk.TclError:
             return
 
-        info = self._info(uf)
         dica = tk.Toplevel(self.janela)
         dica.withdraw()
         dica.overrideredirect(True)
@@ -376,33 +376,41 @@ class Painel:
         quadro.pack()
 
         self._texto(quadro, f"{uf}  ·  {sefaz.ESTADOS[uf]}", (FONTE, 9, "bold")).pack(
-            anchor="w", padx=12, pady=(8, 4))
+            anchor="w", padx=12, pady=(8, 2))
 
-        detalhe = info.get("detalhe", [])
-        if detalhe:
-            for nome, estado in detalhe:
-                cor_chave, texto_estado = ESTADO_SERVICO[estado]
-                linha = tk.Frame(quadro, bg=self.p["cartao"])
-                linha.pack(fill="x", padx=12, pady=1)
-                tk.Label(linha, text="●", font=(FONTE_SIMBOLO, 9), bg=self.p["cartao"],
-                         fg=CORES_STATUS[cor_chave]).pack(side="left")
-                self._texto(linha, nome, (FONTE, 9)).pack(side="left", padx=(6, 0))
-                self._texto(linha, texto_estado, (FONTE, 8), self.p["secundario"]).pack(
-                    side="right")
-        else:
-            self._texto(quadro, "Sem detalhes disponíveis", (FONTE, 9),
-                        self.p["secundario"]).pack(anchor="w", padx=12, pady=2)
+        for documento in sefaz.DOCUMENTOS:
+            info = self._info(uf, documento)
+            nome = sefaz.DOCUMENTOS[documento]["nome"]
+            autorizador = info.get("autorizador") or sefaz.DOCUMENTOS[documento]["autorizador"](uf)
+            self._texto(quadro, f"{nome}  ·  {info['rotulo']}  ·  via {autorizador}",
+                        (FONTE, 9, "bold")).pack(anchor="w", padx=12, pady=(8, 0))
 
-        self._texto(quadro, f"{info.get('ok_count', 0)} de {info.get('total', 0)} serviços normais",
-                    (FONTE, 9, "bold")).pack(anchor="w", padx=12, pady=(6, 0))
+            detalhe = info.get("detalhe", [])
+            if detalhe:
+                for nome_servico, estado in detalhe:
+                    cor_chave, texto_estado = ESTADO_SERVICO[estado]
+                    linha = tk.Frame(quadro, bg=self.p["cartao"])
+                    linha.pack(fill="x", padx=12, pady=1)
+                    tk.Label(linha, text="●", font=(FONTE_SIMBOLO, 9), bg=self.p["cartao"],
+                             fg=CORES_STATUS[cor_chave]).pack(side="left")
+                    self._texto(linha, nome_servico, (FONTE, 9)).pack(side="left", padx=(6, 0))
+                    self._texto(linha, texto_estado, (FONTE, 8), self.p["secundario"]).pack(
+                        side="right")
+            else:
+                self._texto(quadro, "Sem detalhes disponíveis", (FONTE, 9),
+                            self.p["secundario"]).pack(anchor="w", padx=12, pady=2)
+
+            self._texto(quadro, f"{info.get('ok_count', 0)} de {info.get('total', 0)} serviços normais",
+                        (FONTE, 9)).pack(anchor="w", padx=12, pady=(2, 0))
 
         if self.resultado is not None:
-            checado = self.resultado["consultado_em"].strftime("%H:%M")
-            sefaz_hora = self.resultado["hora_sefaz"]
+            checado = self.resultado["nfe"]["consultado_em"].strftime("%H:%M")
+            hora_nfe = self.resultado["nfe"]["hora_sefaz"]
+            hora_cte = self.resultado["cte"]["hora_sefaz"]
         else:
-            checado, sefaz_hora = "--:--", "--:--"
-        self._texto(quadro, f"Checado às {checado}  ·  SEFAZ {sefaz_hora}",
-                    (FONTE, 8), self.p["secundario"]).pack(anchor="w", padx=12, pady=(2, 8))
+            checado, hora_nfe, hora_cte = "--:--", "--:--", "--:--"
+        self._texto(quadro, f"Checado às {checado}  ·  SEFAZ NF-e {hora_nfe}  ·  CT-e {hora_cte}",
+                    (FONTE, 8), self.p["secundario"]).pack(anchor="w", padx=12, pady=(8, 8))
 
         dica.update_idletasks()
         largura = dica.winfo_reqwidth()
@@ -415,15 +423,104 @@ class Painel:
         dica.deiconify()
 
         self._dica = dica
-        self._uf_dica = uf
+        self._uf_dica = ("uf", uf)
+
+    def _vincular_dica_geral(self, widget, chave):
+        """Liga o balão de detalhes de um serviço geral ao widget e aos filhos dele."""
+        for w in _com_filhos(widget):
+            w.bind("<Enter>", lambda e, ref=widget, c=chave: self._entrar_dica_geral(ref, c), add="+")
+            w.bind("<Leave>", lambda e: self._sair_dica(), add="+")
+
+    def _entrar_dica_geral(self, ref, chave):
+        chave_dica = ("geral", chave)
+        self._cancelar_job("esconder")
+        if self._dica is not None and self._uf_dica == chave_dica:
+            return
+        self._cancelar_job("mostrar")
+        self._job_mostrar = self.janela.after(
+            ATRASO_DICA_MS, lambda: self._mostrar_dica_geral(ref, chave))
+
+    def _mostrar_dica_geral(self, ref, chave):
+        self._job_mostrar = None
+        if not self.visivel:
+            return
+        self._esconder_dica()
+        try:
+            x0, y0 = ref.winfo_rootx(), ref.winfo_rooty()
+            altura_ref = ref.winfo_height()
+        except tk.TclError:
+            return
+
+        info = self._info_geral(chave)
+
+        dica = tk.Toplevel(self.janela)
+        dica.withdraw()
+        dica.overrideredirect(True)
+        dica.attributes("-topmost", True)
+
+        quadro = tk.Frame(dica, bg=self.p["cartao"], highlightthickness=1,
+                          highlightbackground=self.p["borda"])
+        quadro.pack()
+
+        self._texto(quadro, f"{info['nome']}  ·  {info['rotulo']}  ·  via SVRS",
+                    (FONTE, 9, "bold")).pack(anchor="w", padx=12, pady=(8, 4))
+
+        detalhe = info.get("detalhe", [])
+        if detalhe:
+            for nome_servico, estado in detalhe:
+                cor_chave, texto_estado = ESTADO_SERVICO[estado]
+                linha = tk.Frame(quadro, bg=self.p["cartao"])
+                linha.pack(fill="x", padx=12, pady=1)
+                tk.Label(linha, text="●", font=(FONTE_SIMBOLO, 9), bg=self.p["cartao"],
+                         fg=CORES_STATUS[cor_chave]).pack(side="left")
+                self._texto(linha, nome_servico, (FONTE, 9)).pack(side="left", padx=(6, 0))
+                self._texto(linha, texto_estado, (FONTE, 8), self.p["secundario"]).pack(
+                    side="right", padx=(12, 0))
+        else:
+            self._texto(quadro, "Sem detalhes disponíveis", (FONTE, 9),
+                        self.p["secundario"]).pack(anchor="w", padx=12, pady=2)
+
+        self._texto(quadro, f"{info.get('ok_count', 0)} de {info.get('total', 0)} serviços normais",
+                    (FONTE, 9)).pack(anchor="w", padx=12, pady=(4, 0))
+
+        self._texto(quadro, f"SVRS  ·  Último registro às {info.get('hora', '--:--')}",
+                    (FONTE, 8), self.p["secundario"]).pack(anchor="w", padx=12, pady=(6, 8))
+
+        dica.update_idletasks()
+        largura = dica.winfo_reqwidth()
+        altura = dica.winfo_reqheight()
+        x = min(x0, self.janela.winfo_screenwidth() - largura - 8)
+        y = y0 - altura - 6
+        if y < 0:
+            y = y0 + altura_ref + 6
+        dica.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        dica.deiconify()
+
+        self._dica = dica
+        self._uf_dica = ("geral", chave)
 
     # ----- helpers de widget -----
 
-    def _info(self, uf):
+    def _info(self, uf, documento):
         if self.resultado is None:
             return {"status": "cinza", "rotulo": "Consultando…", "resumo": "",
+                    "autorizador": sefaz.DOCUMENTOS[documento]["autorizador"](uf),
                     "hora": "--:--", "detalhe": [], "ok_count": 0, "total": 0}
-        return self.resultado["ufs"][uf]
+        return self.resultado[documento]["ufs"][uf]
+
+    def _info_geral(self, chave):
+        nome = sefaz.SERVICOS_GERAIS[chave]["nome"]
+        if self.resultado is None:
+            return {"chave": chave, "nome": nome, "status": "cinza",
+                    "rotulo": "Consultando…", "resumo": "",
+                    "hora": "--:--", "detalhe": [], "ok_count": 0, "total": 0}
+        gerais = self.resultado.get("gerais") or {}
+        return gerais.get(
+            chave,
+            {"chave": chave, "nome": nome, "status": "cinza",
+             "rotulo": "Sem dados", "resumo": "",
+             "hora": "--:--", "detalhe": [], "ok_count": 0, "total": 0},
+        )
 
     def _caixa(self):
         frame = tk.Frame(self.quadro, bg=self.p["cartao"])
@@ -470,6 +567,7 @@ class Painel:
             direita=[("↻", self.acoes["atualizar"]), ("⚙", self._ir_config), ("✕", self.ocultar)],
         )
         self._cartao_principal()
+        self._cartao_gerais()
 
         linha_estados = tk.Frame(self.quadro, bg=p["fundo"])
         linha_estados.pack(fill="x", padx=16, pady=(12, 4))
@@ -501,25 +599,54 @@ class Painel:
         lbl_uf = self._texto(cartao, "", (FONTE, 15, "bold"))
         lbl_uf.pack(anchor="w", padx=16, pady=(2, 0))
 
-        linha = tk.Frame(cartao, bg=p["cartao"])
-        linha.pack(anchor="w", padx=16, pady=(6, 0))
-        lbl_ponto = tk.Label(linha, text="●", font=(FONTE_SIMBOLO, 10), bg=p["cartao"])
-        lbl_ponto.pack(side="left")
-        lbl_rotulo = self._texto(linha, "", (FONTE, 10, "bold"))
-        lbl_rotulo.pack(side="left", padx=(6, 0))
+        linhas = {}
+        for documento in sefaz.DOCUMENTOS:
+            linha = tk.Frame(cartao, bg=p["cartao"])
+            linha.pack(anchor="w", padx=16, pady=(6, 0))
+            lbl_ponto = tk.Label(linha, text="●", font=(FONTE_SIMBOLO, 10), bg=p["cartao"])
+            lbl_ponto.pack(side="left")
+            lbl_nome = self._texto(linha, sefaz.DOCUMENTOS[documento]["nome"],
+                                   (FONTE, 9, "bold"), p["secundario"])
+            lbl_nome.pack(side="left", padx=(6, 0))
+            lbl_rotulo = self._texto(linha, "", (FONTE, 10, "bold"))
+            lbl_rotulo.pack(side="left", padx=(8, 0))
+            lbl_contagem = self._texto(linha, "", (FONTE, 9), p["secundario"])
+            lbl_contagem.pack(side="left", padx=(8, 0))
+            linhas[documento] = {"ponto": lbl_ponto, "rotulo": lbl_rotulo,
+                                 "contagem": lbl_contagem}
 
-        lbl_resumo = self._texto(
-            cartao, "", (FONTE, 9), p["secundario"],
-            wraplength=LARGURA - 60, justify="left", height=2, anchor="nw",
-        )
-        lbl_resumo.pack(anchor="w", padx=16, pady=(4, 10))
+        tk.Frame(cartao, bg=p["cartao"], height=10).pack()
 
         self._widgets_principal["lbl_principal_uf"] = lbl_uf
-        self._widgets_principal["lbl_principal_ponto"] = lbl_ponto
-        self._widgets_principal["lbl_principal_rotulo"] = lbl_rotulo
-        self._widgets_principal["lbl_principal_resumo"] = lbl_resumo
+        self._widgets_principal["lbl_principal_linhas"] = linhas
 
         self._vincular_dica(cartao)
+
+    def _cartao_gerais(self):
+        p = self.p
+        cartao = self._caixa()
+
+        self._texto(cartao, "SERVIÇOS GERAIS  ·  SVRS", (FONTE, 7, "bold"), p["secundario"]).pack(
+            anchor="w", padx=12, pady=(8, 4))
+
+        linha = tk.Frame(cartao, bg=p["cartao"])
+        linha.pack(fill="x", padx=8, pady=(0, 8))
+
+        pontos = {}
+        for chave, dados in sefaz.SERVICOS_GERAIS.items():
+            item = tk.Frame(linha, bg=p["cartao"])
+            item.pack(side="left", expand=True, fill="x", padx=2)
+            conteudo = tk.Frame(item, bg=p["cartao"])
+            conteudo.pack(anchor="center")
+            lbl_ponto = tk.Label(conteudo, text="●", font=(FONTE_SIMBOLO, 9), bg=p["cartao"],
+                                 fg=CORES_STATUS["cinza"])
+            lbl_ponto.pack(side="left")
+            self._texto(conteudo, dados["nome"], (FONTE, 8, "bold")).pack(
+                side="left", padx=(3, 0))
+            pontos[chave] = lbl_ponto
+            self._vincular_dica_geral(item, chave)
+
+        self._widgets_principal["gerais_pontos"] = pontos
 
     def _grade_regioes(self):
         p = self.p
@@ -633,15 +760,20 @@ class Painel:
         btn_estrela.pack(side="left")
         lbl_uf = self._texto(linha, uf, (FONTE, 10, "bold"))
         lbl_uf.pack(side="left", padx=(4, 0))
-        lbl_rotulo = self._texto(linha, "", (FONTE, 9), p["secundario"])
-        lbl_rotulo.pack(side="left", padx=8)
 
-        lbl_ponto = tk.Label(linha, text="●", font=(FONTE_SIMBOLO, 10), bg=p["cartao"])
-        lbl_ponto.pack(side="right")
-        lbl_hora = self._texto(linha, "", (FONTE, 9), p["secundario"])
-        lbl_hora.pack(side="right", padx=(0, 6))
-        lbl_contagem = self._texto(linha, "", (FONTE, 9, "bold"))
-        lbl_contagem.pack(side="right", padx=(0, 6))
+        # Empacotado da direita para a esquerda: hora, depois CT-e e por último NF-e.
+        lbl_hora = self._texto(linha, "", (FONTE, 8), p["secundario"])
+        lbl_hora.pack(side="right", padx=(0, 2))
+        documentos = {}
+        for documento in reversed(list(sefaz.DOCUMENTOS)):
+            lbl_contagem = self._texto(linha, "", (FONTE, 9, "bold"))
+            lbl_contagem.pack(side="right", padx=(0, 8))
+            lbl_ponto = tk.Label(linha, text="●", font=(FONTE_SIMBOLO, 10), bg=p["cartao"])
+            lbl_ponto.pack(side="right", padx=(0, 3))
+            lbl_nome = self._texto(linha, sefaz.DOCUMENTOS[documento]["nome"],
+                                   (FONTE, 8), p["secundario"])
+            lbl_nome.pack(side="right", padx=(0, 4))
+            documentos[documento] = {"ponto": lbl_ponto, "contagem": lbl_contagem}
 
         self._vincular_dica(linha, uf)
         for widget in _com_filhos(linha):
@@ -651,10 +783,8 @@ class Painel:
             "frame": linha,
             "btn_estrela": btn_estrela,
             "lbl_uf": lbl_uf,
-            "lbl_rotulo": lbl_rotulo,
-            "lbl_ponto": lbl_ponto,
             "lbl_hora": lbl_hora,
-            "lbl_contagem": lbl_contagem,
+            "documentos": documentos,
         }
 
     def _rolar_monitorados(self, evento):
@@ -773,17 +903,19 @@ class Painel:
 
         for uf in ordem:
             dados_linha = linhas[uf]
-            info_uf = self._info(uf)
             eh_principal = uf == uf_principal
             cor_estrela = p["destaque"] if eh_principal else p["secundario"]
             texto_estrela = "★" if eh_principal else "☆"
             if dados_linha["btn_estrela"].cget("text") != texto_estrela or dados_linha["btn_estrela"].cget("fg") != cor_estrela:
                 dados_linha["btn_estrela"].configure(text=texto_estrela, fg=cor_estrela)
-            dados_linha["lbl_rotulo"].configure(text=info_uf["rotulo"])
-            dados_linha["lbl_ponto"].configure(fg=CORES_STATUS[info_uf["status"]])
-            dados_linha["lbl_hora"].configure(text=info_uf["hora"])
-            texto_contagem = f"{info_uf['ok_count']}/{info_uf['total']}" if info_uf.get("total") else ""
-            dados_linha["lbl_contagem"].configure(text=texto_contagem)
+            dados_linha["lbl_hora"].configure(text=self._info(uf, "nfe")["hora"])
+            for documento in sefaz.DOCUMENTOS:
+                info_doc = self._info(uf, documento)
+                celula = dados_linha["documentos"][documento]
+                celula["ponto"].configure(fg=CORES_STATUS[info_doc["status"]])
+                texto_contagem = (f"{info_doc['ok_count']}/{info_doc['total']}"
+                                  if info_doc.get("total") else "")
+                celula["contagem"].configure(text=texto_contagem)
 
         if not self._widgets_principal.get("altura_lista_fixada"):
             frame_lista.update_idletasks()
@@ -813,20 +945,21 @@ class Painel:
     def _atualizar_tela_principal(self):
         p = self.p
         uf_principal = self.cfg["estado_principal"]
-        info_principal = self._info(uf_principal)
 
         self._widgets_principal["lbl_principal_uf"].configure(
             text=f"{uf_principal}  ·  {sefaz.ESTADOS[uf_principal]}"
         )
-        self._widgets_principal["lbl_principal_ponto"].configure(
-            fg=CORES_STATUS[info_principal["status"]]
-        )
-        self._widgets_principal["lbl_principal_rotulo"].configure(
-            text=info_principal["rotulo"]
-        )
-        self._widgets_principal["lbl_principal_resumo"].configure(
-            text=info_principal["resumo"]
-        )
+        for documento in sefaz.DOCUMENTOS:
+            info = self._info(uf_principal, documento)
+            linha = self._widgets_principal["lbl_principal_linhas"][documento]
+            linha["ponto"].configure(fg=CORES_STATUS[info["status"]])
+            linha["rotulo"].configure(text=info["rotulo"])
+            texto = f"{info['ok_count']} de {info['total']} normais" if info.get("total") else ""
+            linha["contagem"].configure(text=texto)
+
+        for chave, lbl_ponto in self._widgets_principal.get("gerais_pontos", {}).items():
+            info_geral = self._info_geral(chave)
+            lbl_ponto.configure(fg=CORES_STATUS[info_geral["status"]])
 
         acompanhados_set = set(self.cfg["acompanhados"])
         todos_marcados = set(TODAS_UFS).issubset(acompanhados_set)
@@ -868,11 +1001,14 @@ class Painel:
         if self.resultado is None:
             texto_rodape = "Consultando o portal…"
         else:
-            hora = self.resultado["consultado_em"].strftime("%H:%M")
-            if self.resultado["ok"]:
-                texto_rodape = f"Atualizado às {hora}  ·  SEFAZ {self.resultado['hora_sefaz']}"
+            hora = self.resultado["nfe"]["consultado_em"].strftime("%H:%M")
+            falhas = [sefaz.DOCUMENTOS[d]["nome"] for d in sefaz.DOCUMENTOS
+                      if not self.resultado[d]["ok"]]
+            if falhas:
+                texto_rodape = f"Falha na consulta de {' e '.join(falhas)} às {hora}"
             else:
-                texto_rodape = f"Falha na consulta às {hora}"
+                texto_rodape = (f"Atualizado às {hora}  ·  NF-e {self.resultado['nfe']['hora_sefaz']}"
+                                f"  ·  CT-e {self.resultado['cte']['hora_sefaz']}")
         self._widgets_principal["lbl_rodape"].configure(text=texto_rodape)
 
     def _rodape(self):

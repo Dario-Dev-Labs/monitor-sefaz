@@ -2,7 +2,7 @@
 
 - Ícone na bandeja (pystray), em thread própria.
 - Janela do painel (Tk), na thread principal, exigência do Tkinter no Windows.
-- Consulta periódica em segundo plano.
+- Consulta periódica em segundo plano (NF-e ou CT-e, conforme a configuração).
 - As threads se comunicam pela fila. Só a thread principal mexe na interface.
 """
 import ctypes
@@ -14,6 +14,7 @@ import sys
 import threading
 import tkinter as tk
 import webbrowser
+import winreg
 
 import pystray
 from PIL import Image, ImageDraw, ImageFont
@@ -24,6 +25,9 @@ import sefaz
 PASTA = os.path.dirname(os.path.abspath(__file__))
 ARQUIVO_CONFIG = os.path.join(PASTA, "config.json")
 ARQUIVO_LOG = os.path.join(PASTA, "monitor.log")
+
+APP_ID = "MonitorSEFAZ"
+NOME_NOTIFICACOES = "Monitor SEFAZ"
 
 CONFIG_PADRAO = {
     "estado_principal": "SP",
@@ -37,6 +41,13 @@ CORES_ICONE = {
     "vermelho": "#C62828",
     "cinza": "#616161",
 }
+
+ORDEM_GRAVIDADE = {"vermelho": 4, "amarelo": 3, "cinza": 2, "verde": 1}
+
+
+def pior_status(*estados):
+    """Devolve o status mais grave entre os informados."""
+    return max(estados, key=lambda status: ORDEM_GRAVIDADE[status])
 
 logging.basicConfig(
     filename=ARQUIVO_LOG,
@@ -114,7 +125,7 @@ class MonitorApp:
     def __init__(self):
         self.cfg = carregar_config()
         self.resultado = None
-        self.status_principal = None
+        self.status_principal = {documento: None for documento in sefaz.DOCUMENTOS}
         self.fila = queue.Queue()
         self.forcar = threading.Event()
 
@@ -140,7 +151,8 @@ class MonitorApp:
             pystray.MenuItem("Abrir painel", lambda i, it: self.fila.put(("painel",)),
                              default=True, visible=False),
             pystray.MenuItem("Atualizar agora", lambda i, it: self.fila.put(("atualizar",))),
-            pystray.MenuItem("Abrir portal da NF-e", lambda i, it: self.fila.put(("portal",))),
+            pystray.MenuItem("Abrir portal da NF-e", lambda i, it: self.fila.put(("portal", "nfe"))),
+            pystray.MenuItem("Abrir portal do CT-e", lambda i, it: self.fila.put(("portal", "cte"))),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Sair", lambda i, it: self.fila.put(("sair",))),
         )
@@ -164,7 +176,7 @@ class MonitorApp:
         elif tipo == "atualizar":
             self.pedir_atualizacao()
         elif tipo == "portal":
-            webbrowser.open(sefaz.URL)
+            webbrowser.open(sefaz.DOCUMENTOS[evento[1]]["url"])
         elif tipo == "sair":
             self.sair()
 
@@ -174,13 +186,16 @@ class MonitorApp:
         self.forcar.set()
 
     def salvar(self, novo):
-        antigo = self.cfg["estado_principal"]
+        antigo_principal = self.cfg["estado_principal"]
         self.cfg = validar_config(novo)
         salvar_config(self.cfg)
         logging.info("Configuração salva: %s", self.cfg)
-        if self.cfg["estado_principal"] != antigo:
-            self.status_principal = None  # troca de principal não gera notificação
+
+        if self.cfg["estado_principal"] != antigo_principal:
+            # Troca de principal não gera notificação.
+            self.status_principal = {documento: None for documento in sefaz.DOCUMENTOS}
             self._atualizar_icone()
+
         self.forcar.set()
         return self.cfg
 
@@ -193,15 +208,16 @@ class MonitorApp:
     def _aplicar_dados(self, resultado):
         self.resultado = resultado
         uf = self.cfg["estado_principal"]
-        info = resultado["ufs"][uf]
-        status = info["status"]
 
-        if (self.status_principal is not None
-                and status != self.status_principal
-                and status != "cinza"):
-            self._notificar(uf, status, info)
-        if status != "cinza":
-            self.status_principal = status
+        for documento in sefaz.DOCUMENTOS:
+            info = resultado[documento]["ufs"][uf]
+            status = info["status"]
+            anterior = self.status_principal[documento]
+
+            if anterior is not None and status != anterior and status != "cinza":
+                self._notificar(documento, uf, status, info)
+            if status != "cinza":
+                self.status_principal[documento] = status
 
         self._atualizar_icone()
         self.painel.atualizar(self.cfg, resultado)
@@ -210,19 +226,21 @@ class MonitorApp:
         if self.resultado is None:
             return
         uf = self.cfg["estado_principal"]
-        info = self.resultado["ufs"][uf]
-        self.icone.icon = criar_imagem_icone(info["status"], uf)
-        self.icone.title = self._texto_tooltip(uf, info)
+        nfe = self.resultado["nfe"]["ufs"][uf]
+        cte = self.resultado["cte"]["ufs"][uf]
+        status = pior_status(nfe["status"], cte["status"])
+        self.icone.icon = criar_imagem_icone(status, uf)
+        self.icone.title = self._texto_tooltip(uf, nfe, cte)
 
-    def _texto_tooltip(self, uf, info):
+    def _texto_tooltip(self, uf, nfe, cte):
         """Texto que aparece ao passar o mouse sobre o ícone (máx. 127 caracteres)."""
-        partes = [f"SEFAZ {uf}: {info['rotulo']}"]
-        if info.get("total"):
-            partes.append(f"{info['ok_count']} de {info['total']} normais")
-        partes.append(f"checado {self.resultado['consultado_em']:%H:%M}")
+        partes = [
+            f"SEFAZ {uf} · NF-e {nfe['rotulo']} · CT-e {cte['rotulo']}",
+            f"checado {self.resultado['nfe']['consultado_em']:%H:%M}",
+        ]
         return " · ".join(partes)[:127]
 
-    def _notificar(self, uf, status, info):
+    def _notificar(self, documento, uf, status, info):
         acoes = {
             "verde": "voltou ao normal",
             "amarelo": "apresentou instabilidade",
@@ -231,7 +249,8 @@ class MonitorApp:
         if status not in acoes:
             return
         try:
-            self.icone.notify(info["resumo"], f"SEFAZ {uf} {acoes[status]}")
+            nome = sefaz.DOCUMENTOS[documento]["nome"]
+            self.icone.notify(info["resumo"], f"{nome} {uf} {acoes[status]}")
         except Exception:
             logging.exception("Falha ao enviar notificação")
 
@@ -250,7 +269,8 @@ class MonitorApp:
     def _loop_consulta(self):
         while True:
             try:
-                resultado = sefaz.consultar()
+                resultado = {documento: sefaz.consultar(documento) for documento in sefaz.DOCUMENTOS}
+                resultado["gerais"] = sefaz.consultar_gerais()
                 self.fila.put(("dados", resultado))
             except Exception:
                 logging.exception("Falha inesperada na consulta")
@@ -274,6 +294,20 @@ def ajustar_dpi():
         pass
 
 
+def registrar_nome_notificacoes():
+    """Faz as notificações do Windows mostrarem 'Monitor SEFAZ' em vez de 'Python'."""
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+    except Exception:
+        logging.exception("Falha ao definir o AppUserModelID")
+    try:
+        caminho = rf"Software\Classes\AppUserModelId\{APP_ID}"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, caminho) as chave:
+            winreg.SetValueEx(chave, "DisplayName", 0, winreg.REG_SZ, NOME_NOTIFICACOES)
+    except OSError:
+        logging.exception("Falha ao registrar o nome das notificações")
+
+
 def instancia_unica():
     """False se outra cópia do monitor já estiver rodando.
 
@@ -291,6 +325,7 @@ def instancia_unica():
 
 if __name__ == "__main__":
     ajustar_dpi()
+    registrar_nome_notificacoes()
     if not instancia_unica():
         sys.exit(0)
     try:
